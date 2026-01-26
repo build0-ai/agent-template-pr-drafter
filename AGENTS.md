@@ -14,12 +14,14 @@ Nango forwards to /api/webhooks/nango
 SlackEventHandler matches → triggers agent run
     ↓
 workflow.json executes:
-  1. Post acknowledgment in thread
+  1. React with eyes emoji + respond to initial message
   2. Poll loop (with Claude Agent SDK continue: true):
+     - Wait 30 seconds
      - Fetch new thread messages
      - Claude responds (with shell access for coding)
      - Post response to thread
      - Repeat until timeout or user done
+  3. Record analytics metrics
 ```
 
 ## Files
@@ -27,49 +29,75 @@ workflow.json executes:
 | File | Purpose |
 |------|---------|
 | `workflow.json` | Workflow definition with polling loop |
-| `src/acknowledge.ts` | Posts initial acknowledgment to Slack thread |
-| `src/poll-respond.ts` | Main conversation loop using Claude Agent SDK |
+| `src/respond.ts` | Acknowledges and responds to initial message |
+| `src/poll-respond.ts` | Polls for new messages and responds |
 | `src/schemas.ts` | Zod schemas for structured output |
+| `src/utils.ts` | Shared utilities (Slack helpers, agent result parsing) |
 
 ## Workflow Steps
 
-1. **acknowledge** - Post initial message to Slack thread
+1. **respond** - React with eyes emoji, respond to initial message using Claude Agent SDK
 2. **poll-wait** - Sleep 30 seconds between polls
-3. **poll-respond** - Check for new messages, respond with Claude
-4. **check-if-done** - Exit if user said "thanks"/"done" or 24h timeout
-5. **wrap-up** - Record analytics metrics
+3. **poll-respond** - Fetch new messages, respond with Claude (uses `continue: true`)
+4. **check-if-done** - Exit if user said "thanks"/"done" or 24h timeout, else loop to poll-wait
+5. **wrap-up** - Record analytics metrics (PRs created, LLM cost, replies posted)
 
 ## Key Design Patterns
 
-### Claude Agent SDK with `continue: true`
+### Claude Agent SDK with `systemPrompt` and `continue: true`
 
-The `poll-respond` step uses Claude Agent SDK with `continue: true` to maintain conversation context across poll iterations. This is the same pattern used by `agent-template-security-monitor`.
+Both `respond` and `poll-respond` use Claude Agent SDK with `systemPrompt` in options:
 
 ```typescript
 for await (const message of query({
-  prompt: fullPrompt,
+  prompt: userMessage,
   options: {
+    systemPrompt: SYSTEM_PROMPT,
     model: MODEL,
-    continue: true,  // Maintains context across iterations
+    continue: true,  // Maintains context across poll iterations
     permissionMode: "bypassPermissions",
     outputFormat: { type: "json_schema", schema },
   },
 })) {
-  // Handle response
+  const result = parseAgentResult(message);
+  if (result.response) response = result.response;
+}
+```
+
+### Structured Output Schema
+
+The agent outputs a structured `SlackResponse`:
+
+```typescript
+{
+  should_respond: boolean,  // Whether to post a message
+  response?: string,        // Message text (max 500 chars)
+  reactions?: Array<{       // Optional emoji reactions
+    name: string,           // e.g., "thumbsup"
+    timestamp: string       // Message to react to
+  }>
 }
 ```
 
 ### State Persistence
 
-State is passed between workflow iterations via the `PREV_STATE` environment variable:
+State is passed between poll iterations via `PREV_STATE` environment variable:
 
 - `start_time` - Session start timestamp
 - `last_activity_ts` - Last processed Slack message timestamp
 - `total_cost_usd` - Accumulated LLM cost
 - `total_replies_posted` - Reply count
-- `repo_cloned` - Whether a repo has been cloned
-- `branch_name` - Current working branch
+- `should_exit` - Whether to exit the polling loop
 - `pr_url` - Created PR URL (if any)
+
+### Shared Utilities (`src/utils.ts`)
+
+| Function | Purpose |
+|----------|---------|
+| `parseSlackTs(ts)` | Convert Slack timestamp to Date |
+| `addReactions(slack, channel, reactions)` | Add emoji reactions to messages |
+| `parseAgentResult(message)` | Parse Claude Agent SDK result |
+| `fetchNewThreadMessages(slack, channel, threadTs, oldest)` | Fetch and filter new thread messages |
 
 ### Exit Conditions
 
@@ -81,7 +109,7 @@ State is passed between workflow iterations via the `PREV_STATE` environment var
 
 | Integration | Purpose |
 |-------------|---------|
-| Slack | Post messages and read thread replies |
+| Slack | Post messages, add reactions, read thread replies |
 | GitHub | Clone repos and create PRs via `gh` CLI |
 | Anthropic | AI-powered code generation (Claude Agent SDK) |
 

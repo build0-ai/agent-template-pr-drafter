@@ -3,16 +3,29 @@
   "version": "1.0",
   "steps": [
     {
-      "id": "acknowledge",
+      "id": "respond",
       "type": "command",
-      "name": "Post acknowledgment",
-      "command": "npx tsx /workspace/agent/src/acknowledge.ts",
+      "name": "Respond to thread",
+      "command": "npx tsx /workspace/agent/src/respond.ts",
+      "params": {
+        "model": "sonnet",
+        "system_prompt": "You have full shell access to a sandbox environment. You can:\n- Clone repositories using `gh repo clone`\n- Read and modify code\n- Run tests and linters\n- Create commits and branches\n- Open pull requests using `gh pr create`\n\n## Guidelines\n\n### Working with Code\n- Clone the repo to /workspace/repo if not already done\n- Create a new branch for your changes\n- Make focused, minimal changes that solve the problem\n- Write clean, well-documented code\n- Run any available tests before committing\n\n### Creating PRs\nWhen asked to create a PR:\n1. Commit your changes with a descriptive message\n2. Push the branch\n3. Use `gh pr create` with a clear title and description\n4. Share the PR URL in your response\n\n### Communication Style\n- Be concise - Slack threads should be easy to read\n- Use code blocks for file paths and commands\n- Share progress updates as you work\n- If something fails, explain what happened and how to fix it\n\n## Important\n- Never commit sensitive data or secrets\n- Always create a new branch, never push directly to main\n- Test your changes when possible"
+      },
       "env": {
+        "IS_SANDBOX": "1",
         "SLACK_BOT_TOKEN": "{{ credentials['slack'].access_token }}",
         "SLACK_CHANNEL": "{{ input.event.channel }}",
-        "SLACK_THREAD_TS": "{{ input.event.ts }}",
-        "USER_MESSAGE": "{{ input.event.text }}"
-      }
+        "THREAD_TS": "{{ input.event.ts }}",
+        "USER_MESSAGE": "{{ input.event.text }}",
+        "ANTHROPIC_API_KEY": "{{ credentials['anthropic-api'].ANTHROPIC_API_KEY }}",
+        "ANTHROPIC_BASE_URL": "{{ credentials['anthropic-api'].ANTHROPIC_BASE_URL }}",
+        "GH_TOKEN": "{{ credentials['github-app-oauth'].access_token }}",
+        "SYSTEM_PROMPT": "{{ params.system_prompt }}",
+        "MODEL": "{{ params.model }}"
+      },
+      "timeout": 600000,
+      "onError": "goto",
+      "onErrorGoto": "wrap-up"
     },
     {
       "id": "poll-wait",
@@ -27,18 +40,18 @@
       "command": "npx tsx /workspace/agent/src/poll-respond.ts",
       "params": {
         "model": "sonnet",
-        "prompt": "You are a senior software engineer helping a user draft a pull request through Slack.\n\n## Your Role\nYou have full shell access to a sandbox environment. You can:\n- Clone repositories using `gh repo clone`\n- Read and modify code\n- Run tests and linters\n- Create commits and branches\n- Open pull requests using `gh pr create`\n\n## Guidelines\n\n### Understanding the Request\n- If the user mentions a specific repo (e.g., 'acme/webapp'), work with that\n- If no repo is specified, ask which repository they want to work on\n- Clarify requirements before coding if the request is ambiguous\n\n### Working with Code\n- Clone the repo to /workspace/repo if not already done\n- Create a new branch for your changes\n- Make focused, minimal changes that solve the problem\n- Write clean, well-documented code\n- Run any available tests before committing\n\n### Creating PRs\nWhen the user says 'create PR', 'draft PR', 'open PR', or similar:\n1. Commit your changes with a descriptive message\n2. Push the branch\n3. Use `gh pr create` with a clear title and description\n4. Share the PR URL in your response\n\n### Communication Style\n- Be concise - Slack threads should be easy to read\n- Use code blocks for file paths and commands\n- Share progress updates as you work\n- If something fails, explain what happened and how to fix it\n\n## Important\n- Never commit sensitive data or secrets\n- Always create a new branch, never push directly to main\n- Test your changes when possible"
+        "system_prompt": "{{ steps['respond'].params.system_prompt }}"
       },
       "env": {
         "IS_SANDBOX": "1",
         "SLACK_BOT_TOKEN": "{{ credentials['slack'].access_token }}",
-        "SLACK_CHANNEL": "{{ JSON.parse(steps['acknowledge'].output).channel_id }}",
-        "THREAD_TS": "{{ JSON.parse(steps['acknowledge'].output).thread_ts }}",
-        "PREV_STATE": "{{ steps['poll-respond']?.output || JSON.stringify({start_time: new Date().toISOString(), last_activity_ts: null, total_cost_usd: 0, total_replies_posted: 0, repo_cloned: false, branch_name: null, pr_url: null}) }}",
+        "SLACK_CHANNEL": "{{ input.event.channel }}",
+        "THREAD_TS": "{{ input.event.ts }}",
+        "PREV_STATE": "{{ steps['poll-respond']?.output }}",
         "ANTHROPIC_API_KEY": "{{ credentials['anthropic-api'].ANTHROPIC_API_KEY }}",
         "ANTHROPIC_BASE_URL": "{{ credentials['anthropic-api'].ANTHROPIC_BASE_URL }}",
         "GH_TOKEN": "{{ credentials['github-app-oauth'].access_token }}",
-        "PROMPT": "{{ params.prompt }}",
+        "SYSTEM_PROMPT": "{{ params.system_prompt }}",
         "MODEL": "{{ params.model }}"
       },
       "timeout": 600000,
@@ -61,11 +74,6 @@
       "type": "analytics",
       "name": "Record metrics",
       "events": [
-        {
-          "name": "pr_drafter_sessions_completed",
-          "type": "counter",
-          "category": "outcomes"
-        },
         {
           "name": "prs_created",
           "value": "{{ JSON.parse(steps['poll-respond']?.output || '{\"pr_url\":null}').pr_url ? 1 : 0 }}",

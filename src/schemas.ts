@@ -1,6 +1,20 @@
 import { z } from "zod";
 
 /**
+ * Schema for Slack reactions
+ */
+export const SlackReactionSchema = z.object({
+  name: z
+    .string()
+    .describe("Emoji name without colons, e.g., 'thumbsup', 'eyes', 'rocket'"),
+  timestamp: z
+    .string()
+    .describe("The timestamp of the message to react to"),
+});
+
+export type SlackReaction = z.infer<typeof SlackReactionSchema>;
+
+/**
  * Schema for Slack thread response from the agent
  */
 export const SlackResponseSchema = z.object({
@@ -13,60 +27,31 @@ export const SlackResponseSchema = z.object({
     .string()
     .optional()
     .describe(
-      "The response text to post to the thread. Keep under 2000 characters for Slack readability. Use markdown for code blocks."
+      "The response text to post to the thread. Keep under 500 characters for Slack readability."
     ),
-  thinking: z
-    .string()
+  reactions: z
+    .array(SlackReactionSchema)
     .optional()
     .describe(
-      "Brief internal reasoning about what to do next. Not shown to user."
+      "Optional reactions to add to messages. Use sparingly - only when appropriate (e.g., acknowledge a thank you with thumbsup)."
     ),
 });
 
 export type SlackResponse = z.infer<typeof SlackResponseSchema>;
 
 /**
- * Schema for acknowledge step output
- */
-export const AcknowledgeOutputSchema = z.object({
-  channel_id: z.string().describe("The Slack channel ID"),
-  thread_ts: z.string().describe("The thread timestamp to reply to"),
-  initial_message: z.string().describe("The user's initial message text"),
-});
-
-export type AcknowledgeOutput = z.infer<typeof AcknowledgeOutputSchema>;
-
-/**
  * Schema for poll-respond step state (persisted across iterations)
  */
 export const PollStateSchema = z.object({
-  // Core timing state
   start_time: z.string().describe("ISO timestamp when the session started"),
   last_activity_ts: z
     .string()
     .nullable()
     .describe("Slack timestamp of last processed message"),
-
-  // Accumulated totals
   total_cost_usd: z.number().describe("Total LLM cost for this session"),
   total_replies_posted: z.number().describe("Total replies posted to thread"),
-
-  // Workspace state
-  repo_cloned: z.boolean().describe("Whether a repo has been cloned"),
-  repo_path: z.string().optional().describe("Path to cloned repo"),
-  branch_name: z.string().nullable().describe("Current working branch name"),
-  pr_url: z.string().nullable().describe("URL of created PR, if any"),
-
-  // Exit state
   should_exit: z.boolean().describe("Whether to exit the polling loop"),
-  exit_reason: z
-    .enum(["timeout", "no_thread", "user_done", "error"])
-    .nullable()
-    .describe("Reason for exiting"),
-
-  // Per-iteration results
-  responded: z.boolean().describe("Whether we posted a response this iteration"),
-  response_text: z.string().nullable().describe("Text of last response"),
+  pr_url: z.string().nullable().describe("URL of created PR, if any"),
 });
 
 export type PollState = z.infer<typeof PollStateSchema>;
